@@ -1,6 +1,6 @@
 # Finnpanel Data
 
-Viimeisin päivitys: Tue Dec  1 17:13:36 UTC 2026
+Viimeisin päivitys: Wed Dec  2 22:35:47 UTC 2026
 
 Dashboard: https://jondeman.github.io/Finnpanel-Scraper/
 
