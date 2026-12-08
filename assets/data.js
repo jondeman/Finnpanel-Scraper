@@ -291,7 +291,7 @@ function link(href, text, className) {
 const NBSP = '\u00a0';
 
 function thousands(value) {
-    return `${Math.round(value / 1000)}${NBSP}t.`;
+    return `${Number(Math.round(value / 1000)).toLocaleString('fi-FI')}${NBSP}t.`;
 }
 
 function compact(value) {

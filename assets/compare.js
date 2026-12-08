@@ -2,8 +2,9 @@
 // list. A list is one day's Total TV or Online list (14 or 90 days) in one demo: the 20 most
 // watched programmes of each of the three groups, 60 in all. The yardstick is the list's median,
 // and the usual range is the middle half of the list (lower to upper quartile). A few hits (news,
-// a final) lift the average far above a typical programme, so the median is the fairer measure;
-// the average is still in each strip's tooltip.
+// a final) lift the average far above a typical programme, so the median is the fairer measure.
+// The title page shows a list as a profile: every entry as a bar, largest first, the programme's own
+// bar in colour. Its place is Finnpanel's own rank.
 
 // ---------------------------------------------------------------- statistics
 
@@ -164,10 +165,14 @@ function populationShare(rows) {
 
 // ---------------------------------------------------------------- the programme against a list, in words
 
-function sizeVerdict(value, stats) {
-    if (value > stats.q3) return 'kuuluu listan suurimpaan neljännekseen';
-    if (value >= stats.q1) return 'sijoittuu listan keskivaiheille';
-    return 'kuuluu listan pienimpään neljännekseen';
+// Where a place on the list is: "(Total TV -listan) kärkipäässä"
+function positionWords(rank, n) {
+    if (rank <= 3) return 'kärjessä';
+    const share = rank / n;
+    if (share <= 0.25) return 'kärkipäässä';
+    if (share <= 0.5) return 'yläpuoliskolla';
+    if (share <= 0.75) return 'alapuoliskolla';
+    return 'loppupäässä';
 }
 
 function ageVerdict(share, stats) {
@@ -178,107 +183,112 @@ function ageVerdict(share, stats) {
     return 'Yleisö on selvästi vanhempi kuin listan ohjelmilla tavallisesti';
 }
 
-// ---------------------------------------------------------------- the comparison card
+// One list in one demo as the list page shows it: every entry, largest first, with Finnpanel's rank
+// on the whole list or, for a group's own 20, on that group's list
+function listEntries(history, source, period, date, demo, scope) {
+    return cached(history, `entries|${source}|${period}|${date}|${demo}|${scope}`, () =>
+        (listsOf(history, source, period).get(date) || [])
+            .filter(row => row.Demo === demo && inScope(row.Service, scope))
+            .map(row => ({key: titleKey(row.Program), name: seriesName(row.Program), service: row.Service, value: Number(row.Viewers),
+                rank: Number(scope === 'all' ? row.Rank : (row.GroupRank || row.ServiceRank)), row}))
+            .sort((a, b) => b.value - a.value || a.rank - b.rank)
+            .map((entry, index) => ({...entry, rank: entry.rank || index + 1})));
+}
 
-const STRIP_LABELS = {'3+': 'Kaikki 3+', 'Alle 45': 'Alle 45-vuotiaat', '45+': '45 vuotta täyttäneet', '25-64': '25–64-vuotiaat'};
+const STANDING_SOURCES = {totaltv: ['totaltv', '14D'], 'online-14D': ['online', '14D'], 'online-90D': ['online', '90D']};
+
+function listLabel(source, period) {
+    return source === 'totaltv' ? 'Total TV' : `Online ${period === '14D' ? '14' : '90'} pv`;
+}
+
+// "Ylen, MTV:n ja Nelosen" or "Yle Areenan, MTV Katsomon ja Ruudun"
+function listOwners(source) {
+    const names = Object.values(GROUPS).map(names => genitive(source === 'totaltv' ? names.group : names.online));
+    return `${names.slice(0, -1).join(', ')} ja ${names[names.length - 1]}`;
+}
+
+// ---------------------------------------------------------------- Asema listalla
+
+const STANDING_LABELS = {'3+': ['Kaikki 3+', 'kaikki katsojat'], 'Alle 45': ['Alle 45', 'alle 45-vuotiaat'],
+    '45+': ['45+', '45 vuotta täyttäneet'], '25-64': ['25–64', '25–64-vuotiaat']};
 
 /**
- * The card that sets the programme against the rest of one list: one strip per demo, then the
- * under-45 share and (Total TV) the online share. Returns {section, draws} or null when the
- * programme has never been on a Total TV or Online list. draws render the strips once the card is
- * in the page (they need its width) and again on resize.
- * context: {scope ('all' or a group key), scopeName ('Yle'), redraw}
+ * The programme on one list: one row per demo (its figure, Finnpanel's rank and the whole list as
+ * bars), then the age and online shares, and the programmes next to it. Returns {section, draws}
+ * or null when the programme has never been on a Total TV or Online list. draws render the bars
+ * once the section is in the page (they need its width) and again on resize.
+ * context: {scope ('all' or a group key), scopeName ('MTV'), redraw}
  */
-function renderCompareCard(title, history, context) {
-    const {scope, redraw} = context;
-    const windowLabel = titleState.window === '14D' ? '14 päivää' : '90 päivää';
-    const onlineRows = title.online.filter(row => row.Period === titleState.window);
-    const sources = [
+function renderStanding(title, history, context) {
+    const {scope, scopeName, redraw} = context;
+    const hasOnline = period => title.online.some(row => row.Period === period);
+    const options = [
         ['totaltv', 'Total TV', title.totaltv.length ? null : 'Ohjelma ei ole ollut Total TV -listalla'],
-        ['online', `Online, ${windowLabel}`, onlineRows.length ? null : `Ohjelma ei ole ollut Online-listalla (${windowLabel})`],
+        ['online-14D', 'Online 14 pv', hasOnline('14D') ? null : 'Ohjelma ei ole ollut Online-listalla (14 päivää)'],
+        ['online-90D', 'Online 90 pv', hasOnline('90D') ? null : 'Ohjelma ei ole ollut Online-listalla (90 päivää)'],
     ];
-    const available = sources.filter(([, , disabled]) => !disabled).map(([value]) => value);
+    const available = options.filter(([, , disabled]) => !disabled).map(([value]) => value);
     if (!available.length) return null;
     if (!available.includes(titleState.cmpSource)) titleState.cmpSource = available[0];
-    const source = titleState.cmpSource;
-    const period = source === 'totaltv' ? '14D' : titleState.window;
-    // The lists the programme is on in the chosen demo (as the headline figure); any demo if none
-    const ownRows = source === 'totaltv' ? title.totaltv : onlineRows;
+    const [source, period] = STANDING_SOURCES[titleState.cmpSource];
+
+    // The newest list the programme is on in the chosen demo; in any demo if none
+    const ownRows = source === 'totaltv' ? title.totaltv : title.online.filter(row => row.Period === period);
     const datesOf = rows => [...new Set(rows.map(row => row.Date))].sort();
     const demoDates = datesOf(ownRows.filter(row => row.Demo === titleState.demo));
     const dates = demoDates.length ? demoDates : datesOf(ownRows);
-    const date = dates.includes(titleState.cmpDate) ? titleState.cmpDate : dates[dates.length - 1];
-    const listRows = listsOf(history, source, period).get(date) || [];
+    const date = dates[dates.length - 1];
+    const lists = listsOf(history, source, period);
+    const newest = [...lists.keys()].sort().pop();
+    const listRows = lists.get(date) || [];
     const window = rowWindow(listRows[0]);
     const shows = listComparison(history, source, period, date);
     const own = ownShow(shows, title.key);
-    const sourceName = source === 'totaltv' ? 'Total TV' : `Online, ${windowLabel}`;
-    const listName = scope === 'all' ? 'koko lista' : `vain ${genitive(context.scopeName)} lista`;
+    const color = SOURCE_COLORS[source];
 
-    const section = card('Verrattuna listan muihin ohjelmiin',
-        `${sourceName}: lista ${finnishDate(date)}, ajanjakso ${windowText(window.start, window.end)} · ${listName}.`);
-    section.classList.add('compare-card');
-    const tools = el('div', 'compare-tools');
-    tools.appendChild(segmented(sources, source, value => { titleState.cmpSource = value; titleState.cmpDate = null; redraw(); }, 'Lista'));
-    tools.appendChild(dateStepper(dates, date, value => { titleState.cmpDate = value; redraw(); }));
+    const scopeText = scope === 'all' ? `${listOwners(source)} 20 katsotuinta ohjelmaa`
+        : `vain ${genitive(source === 'totaltv' ? scopeName : GROUPS[scope].online)} 20 katsotuinta ohjelmaa`;
+    const section = card('Asema listalla',
+        `${listLabel(source, period)} -lista ${finnishDate(date)}${date === newest ? ' (uusin)' : ''}, ajanjakso ${windowText(window.start, window.end)}. Vertailukohtana ${scopeText}.`);
+    const tools = el('div', 'card-tools');
+    tools.appendChild(segmented(options, titleState.cmpSource, value => { titleState.cmpSource = value; redraw(); }, 'Lista'));
     section.querySelector('.card-head').appendChild(tools);
+    if (date !== newest) {
+        section.appendChild(el('p', 'card-note', `Ohjelma ei ole uusimmalla listalla (${finnishDate(newest)}): luvut ovat viimeisimmältä listalta, jolla se on.`));
+    }
 
-    // ---- one row per strip
+    // ---- one row per demo, then the shares
     const rows = [];
-    const sourceColor = SOURCE_COLORS[source];
-    const rowColor = {'3+': sourceColor, 'Alle 45': AGE_COLORS['Alle 45'], '45+': AGE_COLORS['45+'], '25-64': sourceColor};
     DEMO_ORDER.forEach(demo => {
-        const entries = listProgrammes(listRows, demo, scope);
+        const entries = listEntries(history, source, period, date, demo, scope);
         if (entries.length < 3) return;
-        const stats = distribution(entries.map(entry => entry.value));
-        const value = own ? own.values[demo] : null;
-        const onList = Boolean(own && own.demos[demo]);
-        const ceiling = own ? own.ceilings[demo] : null;
-        const row = {
-            id: demo, label: STRIP_LABELS[demo], sub: 'katsojia', color: rowColor[demo], stats,
-            entries: entries.filter(entry => entry.key !== title.key),
-            own: {value, approx: value !== null && !onList, ceiling: value === null ? ceiling : null},
-            max: Math.max(stats.max, value || 0, ceiling || 0),
-            format: viewersText, axisFormat: compact, kind: 'viewers',
-        };
-        if (value !== null) {
-            row.valueText = `${row.own.approx ? '≈' : ''}${fullNumber(value)}`;
-            row.compareText = `${ratioText(value, stats.median)} mediaani (${compact(stats.median)})`;
-            row.rankText = onList ? `sija ${1 + entries.filter(entry => entry.value > value).length}/${entries.length}`
-                : `ei ryhmän listalla, laskettu: ${own.derived[demo]}`;
-        } else {
-            row.valueText = 'ei listalla';
-            row.compareText = ceiling ? `enintään ${fullNumber(ceiling)}` : 'luku ei tiedossa';
-            row.rankText = ceiling ? `eli enintään ${ratioText(ceiling, stats.median)} mediaani` : '';
-        }
-        rows.push(row);
+        const stats = distribution(listProgrammes(listRows, demo, scope).map(entry => entry.value));
+        const best = entries.find(entry => entry.key === title.key) || null;
+        const derived = !best && own && own.values[demo] !== null ? own.values[demo] : null;
+        const [label, sub] = STANDING_LABELS[demo];
+        rows.push({
+            id: demo, kind: 'viewers', label, sub, color, stats, n: entries.length, format: fullNumber,
+            items: entries.map(entry => ({...entry, own: entry === best, same: entry !== best && entry.key === title.key})),
+            value: best ? best.value : derived, approx: !best && derived !== null,
+            ceiling: !best && derived === null && own ? own.ceilings[demo] : null,
+            rank: best ? best.rank : null, derivedFrom: !best && own ? own.derived[demo] : null,
+        });
     });
 
     const ages = splitShows(shows, scope);
-    let ageStats = null;
     if (ages.length >= 3) {
-        ageStats = distribution(ages.map(show => show.split));
-        const value = own ? own.split : null;
+        const mine = own && own.split !== null ? own : null;
+        const pool = mine && !ages.includes(mine) ? [...ages, mine] : ages;
         const population = populationShare(listRows);
-        const row = {
-            id: 'split', label: 'Alle 45 -osuus', sub: 'katsojista alle 45-vuotiaita', color: AGE_COLORS['Alle 45'],
-            stats: ageStats, max: 1, format: percent, axisFormat: percent, kind: 'share', heading: 'Yleisön rakenne',
-            entries: ages.filter(show => titleKey(show.program) !== title.key)
-                .map(show => ({key: titleKey(show.program), name: show.name, service: show.service, value: show.split, approx: show.splitApprox})),
-            own: {value, approx: Boolean(own && own.splitApprox), ceiling: null},
-            marker: population ? {value: population, label: `väestö ${percent(population)}`,
-                tip: `Alle 45-vuotiaiden osuus koko väestöstä: ${percent(population)}`} : null,
-        };
-        if (value !== null) {
-            row.valueText = `${row.own.approx ? '≈' : ''}${percent(value)}`;
-            row.compareText = `${pointsText(value - ageStats.median)} mediaanista (${percent(ageStats.median)})`;
-            row.rankText = `${1 + ages.filter(show => show.split > value).length}. nuorin ${ages.length} ohjelmasta`;
-        } else {
-            row.valueText = 'ei tiedossa';
-            row.compareText = 'ohjelma ei ole ikäryhmien listoilla';
-            row.rankText = '';
-        }
-        rows.push(row);
+        rows.push({
+            id: 'split', kind: 'share', label: 'Alle 45 -osuus', sub: 'katsojista alle 45-vuotiaita', color: AGE_COLORS['Alle 45'],
+            stats: distribution(ages.map(show => show.split)), n: ages.length, format: percent,
+            items: pool.map(show => ({key: titleKey(show.program), name: show.name, service: show.service, value: show.split,
+                approx: show.splitApprox, own: show === mine, same: show !== mine && titleKey(show.program) === title.key}))
+                .sort((a, b) => b.value - a.value),
+            value: mine ? mine.split : null, approx: Boolean(mine && mine.splitApprox), ceiling: null,
+            marker: population ? {value: population, label: 'väestö'} : null,
+        });
     }
 
     if (source === 'totaltv') {
@@ -286,208 +296,217 @@ function renderCompareCard(title, history, context) {
         const shares = listOnlineShares(history, date, demo);
         const listed = shares ? shares.filter(item => item.onlineShare !== null && inScope(item.Service, scope)) : [];
         if (listed.length >= 3) {
-            const stats = distribution(listed.map(item => item.onlineShare));
-            const ownRow = shares.filter(item => titleKey(item.Program) === title.key)
-                .sort((a, b) => Number(b.Viewers) - Number(a.Viewers))[0];
-            const value = ownRow ? ownRow.onlineShare : null;
-            const ceiling = ownRow && value === null && ownRow.onlineCeiling ? Math.min(ownRow.onlineCeiling / Number(ownRow.Viewers), 1) : null;
-            const row = {
-                id: 'online', label: 'Online-osuus', sub: `katsojista verkossa (${DEMO_SHORT[demo]})`, color: SOURCE_COLORS.online,
-                stats, max: 1, format: percent, axisFormat: percent, kind: 'share',
-                entries: listed.filter(item => titleKey(item.Program) !== title.key)
-                    .map(item => ({key: titleKey(item.Program), name: seriesName(item.Program), service: item.Service, value: item.onlineShare, approx: item.onlineShareApprox})),
-                own: {value, approx: Boolean(ownRow && ownRow.onlineShareApprox), ceiling},
-            };
-            if (value !== null) {
-                row.valueText = `${row.own.approx ? '≈' : ''}${percent(value)}`;
-                row.compareText = `${pointsText(value - stats.median)} mediaanista (${percent(stats.median)})`;
-                row.rankText = `${listed.length} ohjelmaa molemmilla listoilla`;
-            } else if (ownRow) {
-                row.valueText = 'ei Online-listalla';
-                row.compareText = ceiling !== null ? `enintään ${percent(ceiling)}` : '';
-                row.rankText = `${listed.length} ohjelmaa molemmilla listoilla`;
-            } else {
-                row.valueText = 'ei tiedossa';
-                row.compareText = `ohjelma ei ole kohderyhmän ${DEMO_SHORT[demo]} listalla`;
-                row.rankText = '';
-            }
-            rows.push(row);
+            const mine = shares.filter(item => titleKey(item.Program) === title.key)
+                .sort((a, b) => Number(b.Viewers) - Number(a.Viewers))[0] || null;
+            const value = mine ? mine.onlineShare : null;
+            rows.push({
+                id: 'online', kind: 'share', label: 'Verkossa', sub: `verkkoluku ÷ Total TV -luku (${DEMO_SHORT[demo]})`, color: SOURCE_COLORS.online,
+                stats: distribution(listed.map(item => item.onlineShare)), n: listed.length, format: percent,
+                items: listed.map(item => ({key: titleKey(item.Program), name: seriesName(item.Program), service: item.Service, value: item.onlineShare,
+                    approx: item.onlineShareApprox, own: item === mine, same: item !== mine && titleKey(item.Program) === title.key}))
+                    .sort((a, b) => b.value - a.value),
+                value, approx: Boolean(mine && mine.onlineShareApprox),
+                ceiling: mine && value === null && mine.onlineCeiling ? Math.min(mine.onlineCeiling / Number(mine.Viewers), 1) : null,
+            });
         }
     }
 
-    // ---- the lead: the comparison in words, the handle the strips back up
-    const lead = el('p', 'compare-lead');
-    const sizeRow = rows.find(row => row.id === titleState.demo && row.own.value !== null && !row.own.approx)
-        || rows.find(row => row.kind === 'viewers' && row.own.value !== null && !row.own.approx);
-    if (sizeRow) {
-        lead.append(document.createTextNode(`${sizeRow.label}: ohjelma ${sizeVerdict(sizeRow.own.value, sizeRow.stats)}, `),
-            el('strong', null, `${ratioText(sizeRow.own.value, sizeRow.stats.median)} mediaani`),
-            document.createTextNode(` (${fullNumber(sizeRow.own.value)} katsojaa, mediaani ${viewersText(sizeRow.stats.median)}). `));
-    }
-    if (own && own.split !== null && ageStats) {
-        lead.append(el('strong', null, ageVerdict(own.split, ageStats)),
-            document.createTextNode(`: alle 45-vuotiaita ${own.splitApprox ? '≈' : ''}${percent(own.split)}, listan mediaani ${percent(ageStats.median)}.`));
-    } else if (rows.length && !rows.some(row => row.id === 'split')) {
-        lead.appendChild(document.createTextNode('Tältä päivältä on vain kaikkien katsojien (3+) lista; kohderyhmät kerätään 7.10.2026 alkaen.'));
-    }
-    if (lead.childNodes.length) section.appendChild(lead);
-
-    // ---- the strips
-    const legend = el('div', 'strip-legend');
-    legend.setAttribute('aria-hidden', 'true');
-    [['own', 'Tämä ohjelma'], ['tick', 'Listan muut ohjelmat'], ['median', 'Mediaani'], ['band', 'Keskimmäinen puolikas']]
-        .forEach(([kind, text]) => {
-            const item = el('span');
-            item.append(el('i', `strip-key ${kind}`), document.createTextNode(text));
-            legend.appendChild(item);
-        });
-    section.appendChild(legend);
-
-    const list = el('ul', 'strips');
     const draws = [];
-    rows.forEach(row => {
-        if (row.heading) list.appendChild(el('li', 'strip-heading', row.heading));
-        const item = el('li', `strip-row${row.id === titleState.demo ? ' is-selected' : ''}`);
-        const label = el('div', 'strip-label');
-        label.append(el('strong', null, row.label), el('small', null, row.sub));
-        const plot = el('div', 'strip-plot');
-        const values = el('div', 'strip-value');
-        values.append(el('strong', row.own.value === null ? 'missing' : null, row.valueText),
-            el('span', null, row.compareText), el('span', 'rank', row.rankText));
-        item.append(label, plot, values);
-        list.appendChild(item);
-        draws.push(() => drawStrip(plot, row, title));
-    });
+    const rowItem = (row, labels) => {
+        const item = el('li', `standing-row${row.id === titleState.demo ? ' is-selected' : ''}`);
+        const label = el('div', 'standing-label', row.label);
+        label.appendChild(el('small', null, row.sub));
+        const valueText = row.value !== null ? `${row.approx ? '≈' : ''}${row.format(row.value)}`
+            : row.ceiling ? `enint. ${row.format(row.ceiling)}` : 'ei tiedossa';
+        const value = el('div', row.value === null ? 'standing-value missing' : 'standing-value', valueText);
+        const rank = el('div', 'standing-rank');
+        if (row.kind === 'viewers') {
+            if (row.rank) {
+                rank.append(`${row.rank}.`, el('small', null, ` / ${row.n}`));
+                rank.title = `${row.rank}. listalla, jolla on ${row.n} ohjelmaa`;
+            } else {
+                rank.appendChild(el('small', null, 'ei listalla'));
+            }
+        }
+        const compare = el('div', 'standing-compare');
+        const median = row.stats.median;
+        if (row.kind === 'viewers') {
+            if (row.value !== null) {
+                compare.append(el('strong', null, ratioText(row.value, median)), ` mediaani (${viewersText(median)})`);
+                if (row.approx) compare.append(el('br'), `laskettu: ${row.derivedFrom}`);
+            } else {
+                compare.append(`mediaani ${viewersText(median)}`);
+                if (row.ceiling) compare.append(el('br'), 'ei ryhmän listalla');
+            }
+        } else {
+            compare.append('listan mediaani ', el('strong', null, percent(median)));
+            if (row.marker) compare.append(el('br'), `väestössä ${percent(row.marker.value)}`);
+            if (row.value === null && row.id === 'online') compare.append(el('br'), 'ei Online-listalla');
+            if (row.approx && row.id === 'online') compare.append(el('br'), '≈ eri jaksot tv:ssä ja verkossa');
+        }
+        const plot = el('div', row.kind === 'share' ? 'profile-plot bullet-plot' : 'profile-plot');
+        item.append(label, value, rank, plot, compare);
+        draws.push(() => (row.kind === 'share' ? drawBullet(plot, row, title) : drawProfile(plot, row, title, labels)));
+        return item;
+    };
+    const keyOf = items => {
+        const key = el('div', 'standing-key');
+        key.setAttribute('aria-hidden', 'true');
+        items.forEach(([className, keyColor, text]) => {
+            const span = el('span');
+            const swatch = el('i', className);
+            if (keyColor.includes('gradient')) swatch.style.background = keyColor;
+            else swatch.style.setProperty('--c', keyColor);
+            span.append(swatch, text);
+            key.appendChild(span);
+        });
+        return key;
+    };
+
+    // ---- the size of the audience in each demo: the whole list as bars
+    const viewerRows = rows.filter(row => row.kind === 'viewers');
+    const list = el('ul', 'standing');
+    viewerRows.forEach((row, index) => list.appendChild(rowItem(row, index === 0)));
     section.appendChild(list);
+    section.appendChild(keyOf([['key-band', color, `${title.name} (värillinen)`],
+        ['key-band', cssVar('--list-bar'), 'listan muut ohjelmat suuruusjärjestyksessä'], ['key-dash', cssVar('--ref'), 'listan mediaani']]));
+
+    // ---- the programmes next to this one
+    const selected = rows.find(row => row.id === titleState.demo && row.rank) || rows.find(row => row.kind === 'viewers' && row.rank);
+    if (selected) {
+        const at = selected.items.findIndex(entry => entry.own);
+        const near = selected.items.slice(Math.max(0, at - 2), at + 3);
+        const box = el('div', 'neighbours');
+        box.appendChild(el('h3', null, `Lähimmät listalla (${selected.id === '3+' ? 'kaikki 3+' : DEMO_SHORT[selected.id]})`));
+        const ol = el('ol');
+        near.forEach(entry => {
+            const li = el('li', entry.own ? 'own' : null);
+            const name = el('span');
+            name.appendChild(entry.key === title.key ? document.createTextNode(entry.name)
+                : link(`#/title/${encodeURIComponent(entry.key)}`, entry.name, 'title-link'));
+            name.append(' ', el('span', 'n-service', entry.service));
+            li.append(el('span', 'n-rank', `${entry.rank}.`), name, el('span', 'n-value', fullNumber(entry.value)));
+            ol.appendChild(li);
+        });
+        box.appendChild(ol);
+        section.appendChild(box);
+    }
+
+    // ---- who watches: the shares on a 0-100 % scale
+    const shareRows = rows.filter(row => row.kind === 'share');
+    if (shareRows.length) {
+        section.appendChild(el('h3', 'standing-heading', 'Yleisö ja verkkokatselu'));
+        const shares = el('ul', 'standing');
+        shareRows.forEach(row => shares.appendChild(rowItem(row, false)));
+        section.appendChild(shares);
+        const colours = shareRows.map(row => row.color);
+        const ownKey = colours.length > 1 ? `linear-gradient(90deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0];
+        const keys = [['key-band', ownKey, `${title.name}`], ['key-tick', cssVar('--ink'), 'listan mediaani']];
+        if (shareRows.some(row => row.marker)) keys.push(['key-dots', cssVar('--ink-2'), 'alle 45-vuotiaiden osuus väestöstä']);
+        section.appendChild(keyOf(keys));
+    }
 
     const listParams = new URLSearchParams({view: 'table', date});
     if (period === '90D') listParams.set('period', '90D');
     if (titleState.demo !== '3+') listParams.set('demo', titleState.demo);
     if (scope !== 'all') listParams.set('service', scope);
-    const foot = el('p', 'strip-foot');
-    foot.append(document.createTextNode('Viivat ovat listan muita ohjelmia: vie hiiri viivan päälle nähdäksesi ohjelman ja klikkaa avataksesi sen sivun. '),
-        link(`#/${source}?${listParams}`, 'Koko lista taulukkona →', 'detail-open'));
+    const foot = el('p', 'card-foot');
+    foot.appendChild(link(`#/${source}?${listParams}`, 'Koko lista taulukkona →'));
     section.appendChild(foot);
 
     const explain = el('details', 'explain');
     explain.appendChild(el('summary', null, 'Miten luen tätä?'));
     [
-        'Vertailukohta on saman päivän lista: kunkin kanavan 20 katsotuinta ohjelmaa, yhteensä 60 (”Vertailu: vain …” rajaa yhden kanavan 20:een). Kukin ohjelma on mukana kerran, katsotuimmalla jaksollaan.',
-        'Tumma pystyviiva on listan mediaani: puolet listan ohjelmista on sitä katsotumpia, puolet vähemmän katsottuja. Vaalea alue on listan keskimmäinen puolikas eli tavallinen taso. Mediaani kuvaa tavallista ohjelmaa paremmin kuin keskiarvo, jota muutama suosikki (uutiset, finaalit) nostaa; keskiarvo näkyy viivojen vihjeessä.',
-        'Huomaa, että vertailussa ovat kärkilistan ohjelmat, eivät kaikki ohjelmat: jo listan mediaani on suosittu ohjelma.',
-        'Alle 45 -osuus on alle 45-vuotiaiden osuus ohjelman katsojista: alle 45 ÷ (alle 45 + 45+). Se tunnetaan ohjelmille, joilla on luku kummastakin ikäryhmästä; ≈ tarkoittaa, että toinen luku on laskettu kaikista katsojista. Väestö-merkki on alle 45-vuotiaiden osuus koko väestöstä.',
-        'Online-osuus on ohjelman Online-luku samoilta 14 päivältä jaettuna sen Total TV -luvulla. Vertailussa ovat ohjelmat, jotka ovat kummallakin listalla.',
+        'Palkit ovat listan kaikki ohjelmat suuruusjärjestyksessä, suurin vasemmalla. Tämän ohjelman palkki on värillinen. Vie hiiri palkin päälle (tai käytä nuolinäppäimiä) nähdäksesi ohjelman; klikkaus avaa sen sivun.',
+        'Sija on Finnpanelin oma sija. Lista on kunkin kanavan (Online-listalla palvelun) 20 katsotuinta ohjelmaa, yhteensä 60; ”Vertailukohta: vain …” rajaa yhden kanavan 20:een.',
+        'Mediaani on listan keskimmäinen ohjelma: puolet on sitä katsotumpia, puolet vähemmän katsottuja. Se kuvaa tavallista listaohjelmaa paremmin kuin keskiarvo, jota muutama suosikki (uutiset, finaalit) nostaa. Jo listan mediaani on suosittu ohjelma.',
+        '≈ on laskettu luku: alle 45-vuotiaat ja 45 vuotta täyttäneet ovat yhdessä kaikki katsojat, joten yhdeltä listalta puuttuva luku saadaan kahdesta muusta. Haalea palkki on laskettu, katkoviivainen palkki yläraja.',
+        'Yleisö ja verkkokatselu: palkki on ohjelman osuus asteikolla 0–100 %, musta viiva listan mediaani. Alle 45 -osuus on alle 45 ÷ (alle 45 + 45+). Verkossa on ohjelman Online-luku samoilta 14 päivältä jaettuna sen Total TV -luvulla; kumpikin lista kertoo oman katsotuimman jaksonsa, joten ≈ merkitsee, että jaksot ovat eri. Mediaanissa ovat ohjelmat, jotka ovat kummallakin listalla.',
     ].forEach(text => explain.appendChild(el('p', null, text)));
     section.appendChild(explain);
     return {section, draws};
 }
 
-// ‹ 7.12.2026 › through the lists the programme is on
-function dateStepper(dates, date, onChange) {
-    const wrap = el('div', 'date-stepper compact');
-    wrap.setAttribute('role', 'group');
-    wrap.setAttribute('aria-label', 'Listan päivä');
-    const index = dates.indexOf(date);
-    const step = (text, label, target) => {
-        const button = el('button', 'step', text);
-        button.type = 'button';
-        button.setAttribute('aria-label', label);
-        button.disabled = target < 0 || target >= dates.length;
-        button.addEventListener('click', () => onChange(dates[target]));
-        return button;
-    };
-    const shown = el('span', 'stepper-date', `lista ${finnishDate(date)}`);
-    shown.title = index === dates.length - 1 ? 'Uusin lista, jolla ohjelma on' : `${dates.length - 1 - index} uudempaa listaa, joilla ohjelma on`;
-    wrap.append(step('‹', 'Edellinen lista, jolla ohjelma on', index - 1), shown, step('›', 'Seuraava lista, jolla ohjelma on', index + 1));
-    return wrap;
-}
-
-// One strip: every other programme on the list as a thin tick, the middle half as a band, the
-// median as a dark line and this programme as a dot. Hover or arrow keys name the programme under
-// the pointer; a click or Enter opens its page.
-function drawStrip(container, row, title) {
+// One list as bars, largest first. Hover or the arrow keys name the programme under the pointer;
+// a click or Enter opens its page. labels: write "mediaani" (and "väestö") on this row's lines.
+function drawProfile(container, row, title, labels) {
     container.innerHTML = '';
-    const width = Math.max(160, container.clientWidth || 300);
-    const height = 52;
-    const pad = 10;
-    const mid = 18;
-    const x = value => pad + (Math.max(0, Math.min(value, row.max)) / (row.max || 1)) * (width - 2 * pad);
-    const {stats} = row;
-    const root = svg('svg', {width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', class: 'strip'});
-    const ownText = row.own.value !== null ? row.format(row.own.value) : row.valueText;
-    root.setAttribute('aria-label', `${row.label}: ${title.name} ${ownText}, listan mediaani ${row.format(stats.median)}, keskimmäinen puolikas ${row.format(stats.q1)}–${row.format(stats.q3)}, ${stats.n} ohjelmaa.`);
+    const width = Math.max(140, container.clientWidth || 300);
+    const height = window.innerWidth < 650 ? 52 : 60;
+    const top = 3;
+    const items = [...row.items];
+    // A worked-out figure goes where it would fall; an upper bound after the last entry
+    if (row.value !== null && !items.some(item => item.own)) {
+        items.push({key: title.key, name: title.name, value: row.value, own: true, approx: true});
+        items.sort((a, b) => b.value - a.value);
+    } else if (row.value === null && row.ceiling) {
+        items.push({key: title.key, name: title.name, value: row.ceiling, own: true, ceiling: true});
+    }
+    const n = items.length;
+    const gap = n > 40 ? 1 : 2;
+    const step = (width + gap) / n;
+    const barWidth = Math.max(1, step - gap);
+    // Every bar from zero at its true height: a few hits tower over the rest, and that is the list
+    const max = Math.max(1, ...items.map(item => item.value));
+    const y = value => height - (Math.min(value, max) / max) * (height - top);
+    const root = svg('svg', {width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', class: 'profile'});
+    const ownText = row.value !== null ? `${row.approx ? 'noin ' : ''}${row.format(row.value)}` : row.ceiling ? `enintään ${row.format(row.ceiling)}` : 'ei tiedossa';
+    root.setAttribute('aria-label', `${row.label}: ${title.name} ${ownText}${row.rank ? `, sija ${row.rank}/${row.n}` : ''}. Listan mediaani ${row.format(row.stats.median)}.`);
 
-    root.appendChild(svg('line', {x1: pad, x2: width - pad, y1: mid, y2: mid, class: 'strip-track'}));
-    root.appendChild(svg('rect', {x: x(stats.q1), y: mid - 11, width: Math.max(3, x(stats.q3) - x(stats.q1)), height: 22, rx: 3, class: 'strip-band'}));
-    const ticks = svg('g', {class: 'strip-ticks'});
-    row.entries.forEach(entry => ticks.appendChild(svg('line', {x1: x(entry.value), x2: x(entry.value), y1: mid - 8, y2: mid + 8})));
-    root.appendChild(ticks);
-    root.appendChild(svg('line', {x1: x(stats.median), x2: x(stats.median), y1: mid - 14, y2: mid + 14, class: 'strip-median'}));
-
-    const axis = svg('g', {class: 'strip-axis'});
-    const axisLabel = (value, anchor, text, className) => {
-        const label = svg('text', {x: x(value), y: height - 4, 'text-anchor': anchor, class: className || ''});
+    items.forEach((item, index) => {
+        const barHeight = Math.max(1.5, height - y(item.value));
+        const rect = svg('rect', {x: index * step, y: height - barHeight, width: barWidth, height: barHeight});
+        if (item.own || item.same) {
+            rect.setAttribute('class', item.ceiling ? 'bar-ceiling' : item.approx ? 'bar-approx' : item.same ? 'bar-same' : 'bar-own');
+            rect.setAttribute('fill', item.ceiling ? 'none' : row.color);
+            if (item.ceiling || item.approx) rect.style.stroke = row.color;
+        } else {
+            rect.setAttribute('class', 'bar-other');
+        }
+        root.appendChild(rect);
+        // A low bar is hard to find among 60: a small ink arrow points at it
+        if (item.own && height - barHeight > 14) {
+            const cx = index * step + barWidth / 2;
+            const tip = height - barHeight - 3;
+            root.appendChild(svg('path', {d: `M${cx - 4} ${tip - 6}L${cx + 4} ${tip - 6}L${cx} ${tip}Z`, class: 'profile-marker'}));
+        }
+    });
+    const line = (value, className, text) => {
+        root.appendChild(svg('line', {x1: 0, x2: width, y1: y(value), y2: y(value), class: className}));
+        if (!labels) return;
+        const label = svg('text', {x: width, y: y(value) - 3, 'text-anchor': 'end', class: 'profile-label'});
         label.textContent = text;
-        axis.appendChild(label);
-        return label;
+        root.appendChild(label);
     };
-    axisLabel(0, 'start', row.axisFormat(0));
-    axisLabel(row.max, 'end', row.axisFormat(row.max));
-    if (row.marker) {
-        axis.appendChild(svg('path', {d: `M${x(row.marker.value)},${mid + 13}l-4,6h8z`, class: 'strip-marker'}));
-        const label = axisLabel(row.marker.value, 'middle', row.marker.label, 'strip-marker-label');
-        label.appendChild(svg('title')).textContent = row.marker.tip;
-    }
-    root.appendChild(axis);
-
-    const hover = svg('line', {y1: mid - 12, y2: mid + 12, class: 'strip-hover', visibility: 'hidden'});
-    root.appendChild(hover);
-    // A worked-out figure (≈) is a pale dot with a coloured rim; a programme not on the list is
-    // at most the list's last place, an empty dashed ring there
-    if (row.own.value !== null) {
-        const dot = svg('circle', {cx: x(row.own.value), cy: mid, r: 7, fill: row.color,
-            class: row.own.approx ? 'strip-own approx' : 'strip-own'});
-        if (row.own.approx) dot.style.stroke = row.color;
-        root.appendChild(dot);
-    } else if (row.own.ceiling) {
-        const ring = svg('circle', {cx: x(row.own.ceiling), cy: mid, r: 6, class: 'strip-own ceiling'});
-        ring.style.stroke = row.color;
-        root.appendChild(ring);
-    }
-    const overlay = svg('rect', {x: 0, y: 0, width, height: mid + 16, fill: 'transparent', class: 'strip-overlay'});
-    root.appendChild(overlay);
+    line(row.stats.median, 'profile-median', `mediaani ${compact(row.stats.median)}`);
+    const hover = svg('rect', {y: 0, width: barWidth + 2, height, class: 'profile-hover', visibility: 'hidden'});
+    const overlay = svg('rect', {x: 0, y: 0, width, height, fill: 'transparent'});
+    root.append(hover, overlay);
     container.appendChild(root);
 
-    // Everything on the strip, smallest first, for hover and the arrow keys
-    const items = [...row.entries.map(entry => ({...entry, own: false}))];
-    if (row.own.value !== null) items.push({key: title.key, name: title.name, value: row.own.value, approx: row.own.approx, own: true});
-    items.sort((a, b) => a.value - b.value);
-    const tip = el('div', 'strip-tip');
+    const tip = el('div', 'profile-tip');
     tip.hidden = true;
     container.appendChild(tip);
     container.tabIndex = 0;
-    container.setAttribute('aria-label', `${root.getAttribute('aria-label')} Nuolinäppäimet käyvät listan ohjelmat läpi, Enter avaa ohjelman.`);
+    container.setAttribute('aria-label', `${root.getAttribute('aria-label')} Nuolinäppäimet käyvät listan läpi, Enter avaa ohjelman.`);
     let current = -1;
 
     function show(index) {
-        if (!items.length) return;
-        current = Math.max(0, Math.min(items.length - 1, index));
+        current = Math.max(0, Math.min(n - 1, index));
         const item = items[current];
-        hover.setAttribute('x1', x(item.value));
-        hover.setAttribute('x2', x(item.value));
-        hover.setAttribute('visibility', item.own ? 'hidden' : 'visible');
+        hover.setAttribute('x', current * step - 1);
+        hover.setAttribute('visibility', 'visible');
         tip.innerHTML = '';
-        const place = 1 + items.filter(other => other.value > item.value).length;
-        const placeText = row.id === 'split' ? `${place}. nuorin` : row.kind === 'viewers' ? `${place}. listalla` : '';
-        tip.append(el('strong', null, item.own ? `${item.name} (tämä ohjelma)` : item.name),
-            el('span', null, [item.service, `${item.approx ? '≈' : ''}${row.format(item.value)}`, placeText].filter(Boolean).join(' · ')),
-            el('span', 'strip-tip-ref', `Mediaani ${row.format(stats.median)} · keskiarvo ${row.format(stats.mean)}`));
-        if (!item.own) tip.appendChild(el('span', 'strip-tip-action', 'Klikkaa: avaa ohjelman sivu'));
+        const figure = item.ceiling ? `ei listalla, enintään ${row.format(item.value)}` : `${item.approx ? '≈' : ''}${row.format(item.value)}`;
+        const place = row.kind === 'viewers' && item.rank ? `${item.rank}. listalla` : '';
+        tip.append(el('strong', null, item.key === title.key ? `${item.name} (tämä ohjelma)` : item.name),
+            el('span', null, [item.service, figure, place].filter(Boolean).join(' · ')));
+        if (item.key !== title.key) tip.appendChild(el('span', 'tip-action', 'Klikkaa: avaa ohjelman sivu'));
         tip.hidden = false;
-        const left = Math.min(Math.max(0, x(item.value) - tip.offsetWidth / 2), width - tip.offsetWidth);
-        tip.style.left = `${left}px`;
-        tip.style.top = `${-tip.offsetHeight - 4}px`;
-        container.style.cursor = item.own ? 'default' : 'pointer';
+        const center = current * step + barWidth / 2;
+        tip.style.left = `${Math.min(Math.max(0, center - tip.offsetWidth / 2), width - tip.offsetWidth)}px`;
+        tip.style.top = `${-tip.offsetHeight - 6}px`;
+        container.style.cursor = item.key === title.key ? 'default' : 'pointer';
     }
 
     function hide() {
@@ -498,19 +517,10 @@ function drawStrip(container, row, title) {
 
     function open() {
         const item = items[current];
-        if (item && !item.own) location.hash = `#/title/${encodeURIComponent(item.key)}`;
+        if (item && item.key !== title.key) location.hash = `#/title/${encodeURIComponent(item.key)}`;
     }
 
-    function nearest(clientX) {
-        const box = root.getBoundingClientRect();
-        const pointer = clientX - box.left;
-        let best = 0;
-        items.forEach((item, index) => {
-            if (Math.abs(x(item.value) - pointer) < Math.abs(x(items[best].value) - pointer)) best = index;
-        });
-        return best;
-    }
-
+    const nearest = clientX => Math.floor((clientX - root.getBoundingClientRect().left) / step);
     overlay.addEventListener('pointermove', event => show(nearest(event.clientX)));
     overlay.addEventListener('pointerleave', hide);
     overlay.addEventListener('click', event => {
@@ -522,7 +532,7 @@ function drawStrip(container, row, title) {
             event.preventDefault();
             // The first press lands on this programme, then steps to its neighbours
             const ownIndex = items.findIndex(item => item.own);
-            show(current < 0 ? (ownIndex >= 0 ? ownIndex : items.length - 1) : current + (event.key === 'ArrowRight' ? 1 : -1));
+            show(current < 0 ? Math.max(ownIndex, 0) : current + (event.key === 'ArrowRight' ? 1 : -1));
         } else if (event.key === 'Enter') {
             open();
         } else if (event.key === 'Escape') {
@@ -530,4 +540,32 @@ function drawStrip(container, row, title) {
         }
     });
     container.addEventListener('blur', hide);
+}
+
+// A share on its whole 0-100 % scale: the programme as a bar from zero, the list's median as a
+// dark tick and, for the age share, the population as a dotted tick. Every value is also in the row's text.
+function drawBullet(container, row, title) {
+    container.innerHTML = '';
+    const width = Math.max(140, container.clientWidth || 300);
+    const height = 34;
+    const mid = 11;
+    const x = value => (Math.max(0, Math.min(value, 1))) * (width - 1);
+    const root = svg('svg', {width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', class: 'bullet'});
+    const ownText = row.value !== null ? `${row.approx ? 'noin ' : ''}${percent(row.value)}` : 'ei tiedossa';
+    root.setAttribute('aria-label', `${row.label}: ${title.name} ${ownText}, listan mediaani ${percent(row.stats.median)}${row.marker ? `, väestössä ${percent(row.marker.value)}` : ''}.`);
+    root.appendChild(svg('rect', {x: 0, y: mid - 5, width, height: 10, class: 'bullet-track'}));
+    if (row.value !== null) {
+        const bar = svg('rect', {x: 0, y: mid - 5, width: Math.max(2, x(row.value)), height: 10, fill: row.color,
+            class: row.approx ? 'bullet-own approx' : 'bullet-own'});
+        if (row.approx) bar.style.stroke = row.color;
+        root.appendChild(bar);
+    }
+    root.appendChild(svg('line', {x1: x(row.stats.median), x2: x(row.stats.median), y1: mid - 9, y2: mid + 9, class: 'bullet-median'}));
+    if (row.marker) root.appendChild(svg('line', {x1: x(row.marker.value), x2: x(row.marker.value), y1: mid - 9, y2: mid + 9, class: 'bullet-marker'}));
+    [0, 0.25, 0.5, 0.75, 1].forEach(value => {
+        const tick = svg('text', {x: x(value), y: height - 1, 'text-anchor': value === 0 ? 'start' : value === 1 ? 'end' : 'middle', class: 'bullet-tick'});
+        tick.textContent = percent(value);
+        root.appendChild(tick);
+    });
+    container.appendChild(root);
 }

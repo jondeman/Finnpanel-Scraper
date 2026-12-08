@@ -142,6 +142,8 @@ function refreshControls() {
         state.filters.service === 'all' ? 'kaikki' : settings.names(state.filters.service),
         comparing ? 'kaikki kohderyhmät' : (state.filters.demo === '3+' ? 'kaikki 3+' : DEMO_SHORT[state.filters.demo])];
     document.getElementById('filtersSummary').textContent = summary.join(' · ');
+    // Kohderyhmät shows every demo at once, so the demo choice has nothing to do there
+    document.getElementById('demoFilter').hidden = comparing;
     fillSegmented(document.getElementById('demoSwitch'), DEMO_ORDER.map(demo => ({
         value: demo,
         label: demo === '3+' ? 'Kaikki 3+' : DEMO_SHORT[demo],
@@ -312,7 +314,7 @@ async function prepareSearch() {
         where: title.where.slice(0, 3).join(', '), lastDate: title.lastDate,
         weight: title.totaltv.length * 4 + title.online.length + title.tv.length * 2,
     }));
-    searchInput.placeholder = 'Esim. Salatut elämät';
+    searchInput.placeholder = 'Hae ohjelmaa, esim. Salatut elämät';
     return searchIndex;
 }
 

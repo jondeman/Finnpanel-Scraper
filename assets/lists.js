@@ -42,9 +42,9 @@ function updateTable() {
     const rows = state.rows.filter(row => row.Demo === demo && inService(row.Service));
     const totaltv = state.source === 'totaltv';
     const columns = totaltv
-        ? [['Sija', 'num'], ['Kanava', ''], ['Ohjelma', ''], ['Jakso', ''], ['Kesto', ''], ['Katsojia', 'num'],
-            ['Online samana aikana', 'num'], ['Online-osuus', 'num'], ['Paras tv-lähetys', '']]
-        : [['Sija', 'num'], ['Palvelu', ''], ['Ohjelma', ''], ['Jakso', ''], ['Kesto', ''], ['Katsojia', 'num']];
+        ? [['Sija', 'num'], ['Kanava ja sija', ''], ['Ohjelma', ''], ['Jakso', ''], ['Kesto', ''], ['Katsojia', 'num'],
+            ['Verkossa samana aikana', 'num'], ['Verkossa', 'num'], ['Paras tv-lähetys', '']]
+        : [['Sija', 'num'], ['Palvelu ja sija', ''], ['Ohjelma', ''], ['Jakso', ''], ['Kesto', ''], ['Katsojia', 'num']];
 
     const head = document.getElementById('tableHead');
     head.innerHTML = '';
@@ -64,19 +64,26 @@ function updateTable() {
         tr.addEventListener('keydown', event => {
             if (event.key === 'Enter') openTitle(row.Program);
         });
-        const name = el('td');
-        name.appendChild(link(titleHref(row.Program), String(row.Program || ''), 'title-link'));
+        // Ruutu names carry the episode and are cut off at 50 characters: the name goes in Ohjelma
+        // and the season and episode in Jakso
+        const name = el('td', 'name-cell');
+        name.appendChild(link(titleHref(row.Program), seriesName(row.Program), 'title-link'));
+        name.title = String(row.Program || '');
+        const parsed = ruutuEpisode(row.Program);
         const rank = el('td', 'num', `${row.Rank}.`);
         rank.title = 'Sija kaikkien kolmen listalla';
-        const service = totaltv ? `${row.Service} (${row.GroupRank}.)` : `${row.Service} (${row.ServiceRank}.)`;
-        tr.append(rank, el('td', null, service), name, el('td', 'episode-cell', row.Episode || ''),
-            el('td', null, row.Duration || ''), el('td', 'num', fullNumber(row.Viewers)));
+        const ownRank = totaltv ? row.GroupRank : row.ServiceRank;
+        const service = el('td', null, row.Service);
+        service.append(' ', el('span', 'muted', `${ownRank}.`));
+        service.title = `${ownRank}. ${genitive(row.Service)} omalla listalla`;
+        tr.append(rank, service, name, el('td', 'episode-cell', row.Episode || (parsed ? episodeLabel(parsed) : '')),
+            el('td', 'duration', row.Duration || ''), el('td', 'num', fullNumber(row.Viewers)));
         if (totaltv) {
             const online = row.online;
             tr.append(
                 el('td', 'num', online ? fullNumber(online.viewers) : (row.onlineCeiling ? `enint. ${fullNumber(row.onlineCeiling)}` : '–')),
                 el('td', 'num', row.onlineShare !== null && row.onlineShare !== undefined ? `${row.onlineShareApprox ? '≈' : ''}${percent(row.onlineShare)}` : '–'),
-                el('td', null, row.bestAiring ? airingText(row.bestAiring) : '–'),
+                el('td', 'airing-cell', row.bestAiring ? airingText(row.bestAiring) : '–'),
             );
         }
         body.appendChild(tr);

@@ -5,31 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Finnpanel Dashboard</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <link rel="stylesheet" href="assets/dashboard.css?v=2026-12-08">
+    <link rel="stylesheet" href="assets/dashboard.css?v=2026-12-08c">
 </head>
 <body>
-    <header class="topbar">
-        <div>
-            <h1><a href="#/totaltv">Finnpanel Dashboard</a></h1>
-            <div class="subtitle" id="subtitle">Ylen, MTV:n ja Nelosen katsotuimmat ohjelmat</div>
-        </div>
-        <div class="search" role="search">
-            <label for="titleSearch" class="filter-label">Hae ohjelman historia</label>
-            <input id="titleSearch" type="search" placeholder="Esim. Salatut elämät" autocomplete="off"
-                   role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
-            <ul id="searchResults" role="listbox" aria-label="Ohjelmat" hidden></ul>
+    <header class="masthead">
+        <div class="masthead-inner">
+            <a class="wordmark" href="#/totaltv">Finnpanel Dashboard</a>
+            <nav class="tabs" aria-label="Tietolähde">
+                <a href="#/totaltv" data-source="totaltv" aria-current="true">Total TV</a>
+                <a href="#/online" data-source="online" aria-current="false">Online</a>
+            </nav>
+            <div class="search" role="search">
+                <label for="titleSearch" class="visually-hidden">Hae ohjelmaa</label>
+                <input id="titleSearch" type="search" placeholder="Hae ohjelmaa, esim. Salatut elämät" autocomplete="off"
+                       role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
+                <ul id="searchResults" role="listbox" aria-label="Ohjelmat" hidden></ul>
+            </div>
         </div>
     </header>
 
-    <nav class="tabs" aria-label="Tietolähde">
-        <a href="#/totaltv" data-source="totaltv" aria-current="true">Total TV <span class="tab-sub">Yle, MTV, Nelonen</span></a>
-        <a href="#/online" data-source="online" aria-current="false">Online <span class="tab-sub">Areena, Katsomo, Ruutu</span></a>
-    </nav>
-
     <main>
         <section id="listsPage">
-            <div class="view-bar">
-                <div class="segmented view-switch" id="viewSwitch" role="group" aria-label="Näkymä">
+            <div class="page-head">
+                <h1 class="page-title" id="subtitle">Ylen, MTV:n ja Nelosen katsotuimmat ohjelmat</h1>
+                <div class="view-tabs" id="viewSwitch" role="group" aria-label="Näkymä">
                     <button type="button" data-view="top" aria-pressed="true">Kärkilista</button>
                     <button type="button" data-view="compare" aria-pressed="false">Kohderyhmät</button>
                     <button type="button" data-view="table" aria-pressed="false">Taulukko</button>
@@ -61,7 +60,7 @@
                     <span class="filter-label" id="serviceLabel">Kanava</span>
                     <div class="segmented" id="serviceSwitch" role="group" aria-labelledby="serviceLabel"></div>
                 </div>
-                <div class="filter">
+                <div class="filter" id="demoFilter">
                     <span class="filter-label">Kohderyhmä</span>
                     <div class="segmented" id="demoSwitch" role="group" aria-label="Kohderyhmä"></div>
                 </div>
@@ -85,8 +84,8 @@
                             <button type="button" data-sort="share" aria-pressed="false">Online-osuus</button>
                         </div>
                         <div class="tv-legend" id="topLegend" aria-hidden="true">
-                            <span><i class="key seg-online"></i> Online (Areena, Katsomo, Ruutu)</span>
-                            <span><i class="key seg-tv"></i> Muu katselu: tv, suorana ja tallenteelta</span>
+                            <span><i class="key seg-tv"></i> Total TV: tv ja verkko yhteensä (koko palkki)</span>
+                            <span><i class="key seg-online"></i> josta verkossa: Areena, Katsomo, Ruutu</span>
                         </div>
                     </div>
                     <ol id="tvBars"></ol>
@@ -126,10 +125,10 @@
                         </div>
                         <details class="explain">
                             <summary>Miten luen tätä?</summary>
-                            <p>Iso numero on ohjelman sija kaikkien katsojien (3+) listalla. Palkit näyttävät, montako katsojaa
-                            ohjelmalla on kummassakin ikäryhmässä, ja sijan sen ryhmän listalla (tumma = kärkikymmenikkö).
-                            Alle 45-vuotiaat ja 45 vuotta täyttäneet muodostavat yhdessä kaikki katsojat, joten yhdeltä listalta
-                            puuttuva luku lasketaan kahdesta muusta ja merkitään ≈. Haalea palkki on laskettu, ≤-luku on yläraja.
+                            <p>Vasemmalla oleva numero on ohjelman sija kaikkien katsojien (3+) listalla. Palkit näyttävät, montako katsojaa
+                            ohjelmalla on kummassakin ikäryhmässä; luvun vieressä on sija sen ryhmän listalla (tummana kärkikymmenikkö).</p>
+                            <p>Alle 45-vuotiaat ja 45 vuotta täyttäneet ovat yhdessä kaikki katsojat, joten yhdeltä listalta
+                            puuttuva luku lasketaan kahdesta muusta ja merkitään ≈. Viivoitettu palkki on laskettu, ≤-luku on yläraja.
                             Klikkaa riviä nähdäksesi kohderyhmät tarkemmin, tai ohjelman nimeä sen koko historiaan.</p>
                         </details>
                     </div>
@@ -148,17 +147,17 @@
     </main>
     <div id="tooltip" role="tooltip" hidden></div>
 
-    <footer>
+    <footer class="site-footer">
         Lähde: Finnpanel Oy · Vibe coded by
         <a class="footer-link" href="https://www.linkedin.com/in/joonakortesmaki/" target="_blank" rel="noopener">Joona Kortesmäki</a>
     </footer>
 
-    <script src="assets/data.js?v=2026-12-08"></script>
-    <script src="assets/chart.js?v=2026-12-08"></script>
-    <script src="assets/lists.js?v=2026-12-08"></script>
-    <script src="assets/toplist.js?v=2026-12-08"></script>
-    <script src="assets/compare.js?v=2026-12-08"></script>
-    <script src="assets/title.js?v=2026-12-08"></script>
-    <script src="assets/app.js?v=2026-12-08"></script>
+    <script src="assets/data.js?v=2026-12-08c"></script>
+    <script src="assets/chart.js?v=2026-12-08c"></script>
+    <script src="assets/lists.js?v=2026-12-08c"></script>
+    <script src="assets/toplist.js?v=2026-12-08c"></script>
+    <script src="assets/compare.js?v=2026-12-08c"></script>
+    <script src="assets/title.js?v=2026-12-08c"></script>
+    <script src="assets/app.js?v=2026-12-08c"></script>
 </body>
 </html>

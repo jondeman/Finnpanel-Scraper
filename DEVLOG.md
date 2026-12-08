@@ -5,6 +5,85 @@ and why each decision went the way it did. Newest first.
 
 ---
 
+## 2026-12-08 — UI round: the dashboard redesigned, title page answers first
+
+Dashboard only. The title page had grown one comparison at a time and read as a
+pile of strips, tiles and toggles: it took a long look to say how big a
+programme is and how it compares with its list. This round redesigned the whole
+dashboard and rebuilt the title page around one question, "how is this
+programme doing?", with a second model (Codex, gpt-6.2-astra, high effort)
+reviewing screenshots against a written rubric after each round, and two
+review agents (UX, visual/dataviz) on the first one.
+
+### Title page
+
+- **Answer first.** One sentence ("Kuokkavieras Kataja on Total TV -listan
+  kärkipäässä: 10. sija 60 ohjelmasta, katsojia 1,5 × listan mediaani. Yleisö on
+  hieman vanhempi kuin listan ohjelmilla tavallisesti.") and four figures in a
+  ruled row: the headline list figure (with "katsojaa", rank, × median), the
+  online part of it (share of the Total TV figure against the list median, and
+  why it is approximate when the online episode differs), the under-45 share
+  (list median, population) and the best linear airing in the same days (its
+  measure in the label; how many 7-day figures are still to come). The old
+  tiles contradicted each other (307 000 against "× 1,73"); gone.
+- **Two page-wide controls** (Kohderyhmä; Vertailukohta "Koko lista (60)" /
+  "Vain MTV (20)") after the answer, with section links. Online 14/90 and the
+  time range moved into the sections that use them.
+- **Asema listalla** replaces the strips: per demo the value, Finnpanel's own
+  rank, the whole list as a sorted bar profile with this programme's bar in its
+  source colour, and × median; shares as 0–100 % bullets with a median tick and
+  the population as a dotted tick; the nearest programmes on the list. It opens
+  on the list the summary speaks of (an Online-only programme on its newest
+  Online list, 14 or 90 days).
+- **Kehitys**: two aligned panels with their own zero-based scales (Total TV
+  with the airings; Online), never a dual axis. "Viimeisin kausi" starts four
+  days before the latest run of list appearances. Medians are grey and drawn
+  only on the programme's days; airings with only a same-day figure are hollow.
+- **Yleisön ikä**: Total TV and Online side by side on 0–100 %, the list's
+  middle half as a band, median dashed, population dotted; the newest value and
+  the median in each panel title.
+- Tables: 7-day figures not yet published read "tulossa"; each episode's best
+  figure carries its list date; "ei listalla" instead of a dash.
+
+### Whole dashboard
+
+- Newsroom look: self-hosted Source Sans 3 and Source Serif 4 (SIL OFL, in
+  assets/fonts; no font CDN, so no visitor data leaves for Google), ink and
+  warm-grey tokens, no shadow cards, sections marked by a rule and a serif
+  heading, sentence-case labels, ink selected state on every control.
+- Data colours keep one meaning each across the site (Total TV blue, online
+  green, linear orange, under 45 yellow, 45+ violet); references (medians,
+  other programmes) are neutral grey.
+- Masthead with the search; list pages get a page heading, view tabs with a
+  one-line help, the filters in one band, and on phones a folded "Rajaukset"
+  summary. Phone tables scroll sideways instead of growing tall rows.
+
+### Review scores (Codex, 1–10)
+
+| Round | Grasp | Hierarchy | Charts | Controls | Visual | Phone | Copy | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| v0 (before) | 4 | 4 | 4 | 4 | 6 | 3 | 5 | revise |
+| v1 | 7 | 7 | 6 | 7 | 8 | 5 | 7 | revise |
+| v2 | 8 | 7 | 7 | 7 | 8 | 8 | 7 | revise |
+
+After v2 the confirmed findings were fixed without a fourth review round (the
+loop stops after three): the online figure names the two episodes when Total TV
+and the online list count different ones; the best airing's label carries the
+list's days (a bigger airing a week earlier in the table no longer looks like a
+contradiction); a small ink arrow points at the programme's bar in each list
+profile; colliding end labels on the charts move aside instead of vanishing;
+"Yleisö ja verkkokatselu" names the share rows; "puolet listan ohjelmista"
+explains the grey band; the Online panel names the programme's own service.
+
+Rejected on purpose: hiding the search on phones; a y-axis unit label (the
+ticks say "t."); separate panels for Total TV and the airings (they are the
+same measure, so one scale is the honest comparison, and a flat line is a flat
+programme); renaming "Koko lista (60)" (the section note names the three
+companies); taking the rank out of the lead (the lead is the sentence, the
+figures are for scanning, so the repeat is deliberate).
+
+---
+
 ## 2026-12-08 — Title pages: every figure against the rest of its list
 
 Dashboard only. A programme's figures had nothing to compare with: is 134 000

@@ -64,17 +64,23 @@ function pointRuns(points, gapDays) {
 }
 
 function legendSwatch(item) {
-    const swatch = el('i', item.kind === 'dots' ? 'key-dot' : item.kind === 'band' ? 'key-band' : item.dash ? 'key-dash' : 'key-line');
+    const kind = item.kind === 'dots' ? `key-dot${item.hollow ? ' hollow' : ''}` : item.kind === 'band' ? 'key-band'
+        : item.dash === 'dots' ? 'key-dots' : item.dash ? 'key-dash' : 'key-line';
+    const swatch = el('i', kind);
     swatch.style.setProperty('--c', item.color);
     return swatch;
 }
 
+const DASHES = {true: '4 3', dots: '1.5 3'};
+
 /**
- * series: [{id, label, color, kind: 'line'|'dots'|'band', gapDays, dash, reference,
- *           points: [{t, y, lo (band), lines: [string]}]}]
- *   A band is the area between lo and y. A reference line (a list median) is dashed when `dash`
- *   is set, has no end label, and its tooltip row is left out where it has no figure.
- * options: {from, to (ms), height, emptyText, describe (accessible summary),
+ * series: [{id, label, color, kind: 'line'|'dots'|'band', gapDays, dash (true | 'dots'), width, hollow,
+ *           reference, endLabel, points: [{t, y, lo (band), lines: [string]}]}]
+ *   A band is the area between lo and y. A reference line (a list median, the population) is thin
+ *   and grey; its end label is `endLabel` and the value, and its tooltip row is left out where it
+ *   has no figure. Hollow dots are airings with only the same-day figure.
+ * options: {from, to (ms), height, emptyText, describe (accessible summary), yMax and yStep (a fixed
+ *           axis, e.g. 0-100 % for shares), legend (false: no legend),
  *           tickFormat (axis and end labels; default compact), valueFormat (tooltip; default fullNumber)}
  */
 function renderTimeChart(container, series, options = {}) {
@@ -90,6 +96,7 @@ function renderTimeChart(container, series, options = {}) {
     }));
 
     const legend = el('div', 'tchart-legend');
+    if (options.legend === false) legend.hidden = true;
     visible.forEach(item => {
         const entry = el('span', 'tchart-key');
         entry.append(legendSwatch(item), document.createTextNode(item.label));
@@ -109,14 +116,15 @@ function renderTimeChart(container, series, options = {}) {
 
     const width = Math.max(300, container.clientWidth || 600);
     const height = options.height || 280;
-    const margin = {top: 14, right: width < 480 ? 58 : 72, bottom: 26, left: 62};
+    // Fixed margins, so panels stacked on one page line up on the same dates
+    const margin = {top: 12, right: width < 480 ? 60 : 96, bottom: 26, left: width < 480 ? 44 : 56};
     const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
     const from = options.from;
     const to = Math.max(options.to, from + DAY_MS);
     const maxY = Math.max(...all.map(point => point.y));
-    const yStep = niceStep(maxY * 1.05 || 1, 4);
-    const yMax = Math.ceil((maxY * 1.05 || 1) / yStep) * yStep;
+    const yStep = options.yStep || niceStep(maxY * 1.05 || 1, 4);
+    const yMax = options.yMax || Math.ceil((maxY * 1.05 || 1) / yStep) * yStep;
     const x = t => margin.left + ((t - from) / (to - from)) * plotWidth;
     const y = value => margin.top + plotHeight - (value / yMax) * plotHeight;
 
@@ -158,33 +166,50 @@ function renderTimeChart(container, series, options = {}) {
         } else if (item.kind === 'line') {
             pointRuns(item.points, item.gapDays).forEach(run => {
                 if (run.length === 1) {
-                    group.appendChild(svg('circle', {cx: x(run[0].t), cy: y(run[0].y), r: item.reference ? 2.5 : 3.5, fill: item.color}));
+                    group.appendChild(svg('circle', {cx: x(run[0].t), cy: y(run[0].y), r: item.reference ? 2 : 3.5, fill: item.color}));
                 } else {
-                    const attributes = {d: pathOf(run), fill: 'none', stroke: item.color, 'stroke-width': item.reference ? 1.5 : 2,
+                    const attributes = {d: pathOf(run), fill: 'none', stroke: item.color,
+                        'stroke-width': item.width || (item.reference ? 1.5 : 2.5),
                         'stroke-linejoin': 'round', 'stroke-linecap': item.dash ? 'butt' : 'round'};
-                    if (item.dash) attributes['stroke-dasharray'] = '6 4';
+                    if (item.dash) attributes['stroke-dasharray'] = DASHES[item.dash];
                     group.appendChild(svg('path', attributes));
                 }
             });
+            const last = item.points[item.points.length - 1];
             if (!item.reference) {
-                const last = item.points[item.points.length - 1];
                 endLabels.push({x: x(last.t), y: y(last.y), text: tickFormat(last.y)});
+            } else if (item.endLabel) {
+                // A narrow chart has room for the value only; the legend names the line
+                endLabels.push({x: x(last.t), y: y(last.y), reference: true,
+                    text: width < 480 ? tickFormat(last.y) : `${item.endLabel} ${tickFormat(last.y)}`});
             }
         } else {
             item.points.forEach(point => {
-                group.appendChild(svg('circle', {cx: x(point.t), cy: y(point.y), r: 4.5, fill: item.color,
-                    class: 'tchart-dot'}));
+                const dot = svg('circle', {cx: x(point.t), cy: y(point.y), r: 4, fill: item.hollow ? '#fff' : item.color,
+                    class: 'tchart-dot'});
+                if (item.hollow) Object.assign(dot.style, {stroke: item.color, strokeWidth: '2'});
+                group.appendChild(dot);
             });
         }
         root.appendChild(group);
     });
 
-    // Value at each line's end; a label that would collide with one already placed is left to the tooltip
+    // Value at each line's end. The programme's own lines are placed first, references after them;
+    // a label that would collide moves a line away from the one in its way, and only if there is
+    // no room either way is it left to the tooltip.
     const placed = [];
-    endLabels.sort((a, b) => a.y - b.y).forEach(label => {
-        if (placed.some(other => Math.abs(other.y - label.y) < 14 && Math.abs(other.x - label.x) < 50)) return;
+    const clash = (y, x) => placed.find(other => Math.abs(other.y - y) < 14 && Math.abs(other.x - x) < 90);
+    const inside = y => y >= margin.top - 2 && y <= margin.top + plotHeight + 6;
+    endLabels.sort((a, b) => (a.reference === true) - (b.reference === true) || a.y - b.y).forEach(label => {
+        const other = clash(label.y, label.x);
+        if (other) {
+            const away = label.y >= other.y ? 1 : -1;
+            const y = [other.y + 14 * away, other.y - 14 * away].find(candidate => inside(candidate) && !clash(candidate, label.x));
+            if (y === undefined) return;
+            label = {...label, y};
+        }
         placed.push(label);
-        const text = svg('text', {x: label.x + 7, y: label.y + 4, class: 'tchart-end'});
+        const text = svg('text', {x: label.x + 7, y: label.y + 4, class: label.reference ? 'tchart-end ref' : 'tchart-end'});
         text.textContent = label.text;
         root.appendChild(text);
     });
@@ -235,7 +260,10 @@ function renderTimeChart(container, series, options = {}) {
                     tooltip.appendChild(line);
                     return;
                 }
-                focusDots.appendChild(svg('circle', {cx: x(t), cy: y(point.y), r: item.reference ? 3.5 : 5, fill: item.color, class: 'tchart-dot'}));
+                const focus = svg('circle', {cx: x(t), cy: y(point.y), r: item.reference ? 3 : 5,
+                    fill: item.hollow ? '#fff' : item.color, class: 'tchart-dot'});
+                if (item.hollow) Object.assign(focus.style, {stroke: item.color, strokeWidth: '2'});
+                focusDots.appendChild(focus);
                 body.append(el('strong', null, valueFormat(point.y)), document.createTextNode(` ${item.label}`));
                 (point.lines || []).forEach(text => body.appendChild(el('span', 'tip-sub', text)));
                 line.append(keyCopy, body);
