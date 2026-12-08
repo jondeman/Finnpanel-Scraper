@@ -5,6 +5,89 @@ and why each decision went the way it did. Newest first.
 
 ---
 
+## 2026-12-08 — Title pages: every figure against the rest of its list
+
+Dashboard only. A programme's figures had nothing to compare with: is 134 000
+under-45 viewers a lot? Is a 23 % young audience young? Each title page now sets
+the programme against the other programmes on the same list (the 14- or 90-day
+list it was on), with the list's **median** as the yardstick and the middle half
+of the list (quartiles) as the usual range.
+
+### Why the median, and what the lists look like
+
+A list is 20 programmes per group, 60 in all. Measured on the 7.12.2026 lists:
+
+| List | 3+ median | Middle half | Max | Under-45 share, median |
+|---|---|---|---|---|
+| Total TV | 404 000 | 320 000–520 000 | 2 354 000 | 19 % |
+| Online 14 days | 48 000 | 29 000–85 000 | 250 000 | 44 % |
+| Online 90 days | 136 000 | 86 000–185 000 | 305 000 | 48 % |
+
+The news and a few finals pull the average far above a typical programme, so the
+median is the yardstick. The average is still shown in each strip's tooltip.
+The sources differ so much (a Total TV list is eight times an Online list, and
+far older) that each source is only compared with its own list.
+
+### What changed
+
+- **"Verrattuna listan muihin ohjelmiin"**, the first section of the page,
+  replaces "Kohderyhmät viimeisimmällä listalla". One strip per demo (3+, alle
+  45, 45+, 25–64), then the under-45 share and, on Total TV, the online share.
+  Each list programme is a grey tick, the middle half is a pale band, the median
+  is a dark line, and this programme is a dot in its usual colour (age-group
+  yellow and violet, source blue or aqua). Beside each strip: the figure,
+  "1,5 × mediaani (404 t.)" and "sija 11/60" (shares: "+4 %-yks. mediaanista"
+  and "24. nuorin 60 ohjelmasta"). A worked-out figure (≈) is a pale dot with a
+  coloured rim. A programme not on a list is a dashed ring at the list's last
+  place ("enintään"). The under-45 strip also marks the population share (51 %).
+- **A lead sentence** says it in words: "Kaikki 3+: ohjelma kuuluu listan
+  suurimpaan neljännekseen, 1,5 × mediaani … Yleisö on hieman nuorempi kuin listan
+  ohjelmilla tavallisesti: alle 45-vuotiaita 23 %, listan mediaani 19 %." The
+  verdicts follow the quartiles; within ±2 points of the median the age profile is
+  "listan tavallista tasoa".
+- **Every tick is a programme**: hover or the arrow keys name it, and a click or
+  Enter opens its page, so you can see what sits around the programme. "Koko lista
+  taulukkona →" opens the same list in the table view.
+- The card switches between Total TV and Online (14 or 90 days, following the
+  page's Online setting), and steps ‹ › through the lists the programme is on. By
+  default it shows the newest list the programme is on in the chosen demo, the
+  same list as the headline figure.
+- **Vertailu: Koko lista / Vain Yle** (the programme's own group) in the
+  page-level controls scopes the card, the headline and both charts.
+- **Headline:** "1,5 × listan mediaani · mediaani 404 000, 60 ohjelmaa" under
+  the big figure.
+- **Katsojamäärän kehitys** draws each source's list median as a dashed line in
+  the source's colour (it can be switched off). Each point's tooltip starts with
+  "1,5 × listan mediaani (436 t.)".
+- **Ikäryhmät** opens on the under-45 share against the list median and middle
+  half over time. The old two-audience view is one click away ("Katsojat").
+
+`assets/compare.js` holds the statistics, a per-visit index of every list and
+the card. `chart.js` gained dashed reference lines, bands and percent axes.
+`titleKey` is now memoised: medians key every row of the history (≈150 000
+rows), and names repeat on every list.
+
+### Fixed on the way
+
+The title page charts ended two days before the newest list date, assuming the
+window always ends two days before it. In the data it ends one or two days
+before (one day on 1.12., 2.12., 5.12. and 7.12.). On those days the newest point
+of every line was cut off: Salatut elämät ended at 580 t. instead of 587 t. The
+charts now end at the newest window's own end date or the newest airing.
+
+### Verification
+
+Headless Chromium on local data, 1280 px and 390 px. Title pages checked: Salatut
+elämät, Tanssii Tähtien Kanssa, Huvila & Huussi (≈ values and a "not on the Online
+list" ring), Linna (headline and card on the same list), Yle Uutiset 20.30,
+Murha saarella (2026 lists with 3+ only) and Jeopardy! Suomi (linear only: no
+card, empty age chart). Also checked: every control (Vertailu, demo, 14/90, card
+source, ‹ ›, median toggle, Ikäryhmät modes), strip hover, keyboard and
+click-through, the table link, the list pages and Back. No sideways scroll at
+390 px, and the console was clean.
+
+---
+
 ## 2026-11-24 — Usability round: Finnish, one structure, visible choices
 
 Dashboard only. A walk-through as a first-time user found seven points of

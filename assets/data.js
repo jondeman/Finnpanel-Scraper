@@ -56,9 +56,18 @@ function seriesName(program) {
 }
 
 // One key per programme across all lists. Weekly linear lists cut names at 40 characters and the
-// others at 50, so only the first 40 characters count.
+// others at 50, so only the first 40 characters count. Names repeat on every list, so each is
+// worked out once (the list benchmarks key every row of the history).
+const titleKeys = new Map();
+
 function titleKey(program) {
-    return seriesName(program).toLocaleLowerCase('fi').replace(/\s+/g, ' ').slice(0, 40).trim();
+    const text = String(program || '');
+    let key = titleKeys.get(text);
+    if (key === undefined) {
+        key = seriesName(text).toLocaleLowerCase('fi').replace(/\s+/g, ' ').slice(0, 40).trim();
+        titleKeys.set(text, key);
+    }
+    return key;
 }
 
 function titleHref(program) {
