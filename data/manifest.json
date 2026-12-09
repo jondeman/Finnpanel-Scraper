@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-08T11:46:46",
+  "updated": "2026-12-09T12:33:50",
   "online": {
     "files": [
       "data/online/2024-08.csv",
@@ -33,7 +33,7 @@
       "data/online/2026-12.csv"
     ],
     "first": "2024-08-30",
-    "last": "2026-12-08"
+    "last": "2026-12-09"
   },
   "totaltv": {
     "files": [
@@ -41,7 +41,7 @@
       "data/totaltv/2026-12.csv"
     ],
     "first": "2026-11-24",
-    "last": "2026-12-08"
+    "last": "2026-12-09"
   },
   "tv": {
     "files": [
