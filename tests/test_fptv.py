@@ -6,20 +6,21 @@ import csv
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import FPTV  # noqa: E402
 
 
 def totaltv_page(service='MTV', description='TV + online, viimeiset 14 päivää, ohjelman katsotuin jakso',
-                 demo='Kaikki 3 vuotta täyttäneet'):
+                 demo='Kaikki 3 vuotta täyttäneet', window='9.11.2026 – 22.11.2026'):
     return f"""<html><body><table class="totaltv"><tbody>
 <tr><td class="reportheader" colspan="5"><div id="report_header">
 <div><strong>{service}</strong></div>
 <div><strong>{description}</strong></div>
-<div>Ajanjakso: <strong>9.11.2026 – 22.11.2026</strong></div>
+<div>Ajanjakso: <strong>{window}</strong></div>
 <div>Kohderyhmä: <strong>{demo}</strong></div>
 <div>Väestö: <strong>5 472 000</strong></div>
 </div></td></tr>
@@ -98,27 +99,98 @@ class TopListTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             FPTV.parse_top_list(totaltv_page(), 'totaltv', '14D', 'mtv', 'alle45')
 
-    def test_month_file_ranks_across_groups_and_rerun_replaces_the_day(self):
-        pages = {}
-        for key, name in FPTV.GROUPS.items():
-            for demo_key, demo_name in FPTV.DEMO_NAMES.items():
-                page = totaltv_page(name, demo=demo_name)
-                if key == 'yle':  # Yle's top programme is bigger than MTV's
-                    page = page.replace('1 023 000', '1 100 000')
-                pages[f'/tulokset/totaltv/{key}/total14/{demo_key}.html'] = page
-        original = FPTV.DATA
-        with tempfile.TemporaryDirectory() as folder:
-            FPTV.DATA = Path(folder)
-            try:
-                for _ in range(2):
-                    self.assertEqual(FPTV.collect_top_lists(FakeFetcher(pages), date(2026, 11, 24), 'totaltv'), 0)
-                with (Path(folder) / 'totaltv' / '2026-11.csv').open(encoding='utf-8') as handle:
-                    rows = list(csv.DictReader(handle))
-            finally:
-                FPTV.DATA = original
-        self.assertEqual(len(rows), 3 * 4 * 2, 'a rerun replaces the day instead of adding to it')
+
+
+def totaltv_pages(window='9.11.2026 – 22.11.2026', groups=FPTV.GROUPS):
+    """Every Total TV page for one window; Yle's top programme is bigger than MTV's."""
+    pages = {}
+    for key in groups:
+        for demo_key, demo_name in FPTV.DEMO_NAMES.items():
+            page = totaltv_page(FPTV.GROUPS[key], demo=demo_name, window=window)
+            if key == 'yle':
+                page = page.replace('1 023 000', '1 100 000')
+            pages[f'/tulokset/totaltv/{key}/total14/{demo_key}.html'] = page
+    return pages
+
+
+class StoreTest(unittest.TestCase):
+    """Each window is stored once, under the day after it ends, however often it is collected."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / 'data'
+        patch = mock.patch.multiple(FPTV, ROOT=Path(folder.name), DATA=self.folder, written=[])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def collect(self, pages):
+        return FPTV.collect_top_lists(FakeFetcher(pages), 'totaltv')
+
+    def rows(self, month='2026-11'):
+        with (self.folder / 'totaltv' / f'{month}.csv').open(encoding='utf-8') as handle:
+            return list(csv.DictReader(handle))
+
+    def test_ranks_across_groups_and_dates_the_list_the_day_after_its_window(self):
+        self.assertEqual(self.collect(totaltv_pages()), 0)
+        rows = self.rows()
+        self.assertEqual(len(rows), 3 * 4 * 2)
+        self.assertEqual({row['Date'] for row in rows}, {'2026-11-23'})
         first = [row for row in rows if row['Demo'] == '3+'][:2]
         self.assertEqual([(row['Rank'], row['Group'], row['GroupRank']) for row in first], [('1', 'Yle', '1'), ('2', 'MTV', '1')])
+
+    def test_the_same_window_again_changes_no_file(self):
+        self.collect(totaltv_pages())
+        FPTV.write_manifest()
+        manifest = (self.folder / 'manifest.json').read_text(encoding='utf-8')
+        FPTV.written.clear()
+        self.assertEqual(self.collect(totaltv_pages()), 0)
+        self.assertEqual(FPTV.written, [])
+        self.assertEqual(len(self.rows()), 3 * 4 * 2)
+        with mock.patch.object(FPTV, 'datetime') as clock:
+            clock.now.return_value = datetime(2030, 1, 1)
+            FPTV.write_manifest()
+        self.assertEqual((self.folder / 'manifest.json').read_text(encoding='utf-8'), manifest)
+
+    def test_the_next_window_is_a_new_list_in_its_own_month(self):
+        self.collect(totaltv_pages())
+        self.assertEqual(self.collect(totaltv_pages('17.11.2026 – 30.11.2026')), 0)
+        self.assertEqual({row['Date'] for row in self.rows()}, {'2026-11-23'})
+        december = self.rows('2026-12')
+        self.assertEqual({(row['Date'], row['PeriodEnd']) for row in december}, {('2026-12-01', '2026-11-30')})
+        self.assertEqual(len(december), 3 * 4 * 2)
+
+    def test_pages_collected_mid_publication_go_to_their_own_windows_and_fill_in_later(self):
+        old, new = '9.11.2026 – 22.11.2026', '10.11.2026 – 23.11.2026'
+        self.collect(totaltv_pages(old))
+        # Finnpanel has published Yle's new window but not yet the others'
+        self.collect({**totaltv_pages(old), **totaltv_pages(new, ['yle'])})
+        rows = self.rows()
+        self.assertEqual(len([row for row in rows if row['Date'] == '2026-11-23']), 3 * 4 * 2)
+        partial = [row for row in rows if row['Date'] == '2026-11-24']
+        self.assertEqual(({row['Group'] for row in partial}, len(partial)), ({'Yle'}, 4 * 2))
+        self.collect(totaltv_pages(new))
+        full = [row for row in self.rows() if row['Date'] == '2026-11-24' and row['Demo'] == '3+']
+        self.assertEqual([(row['Rank'], row['Group']) for row in full],
+                         [('1', 'Yle'), ('2', 'MTV'), ('3', 'Sanoma'), ('4', 'Yle'), ('5', 'MTV'), ('6', 'Sanoma')])
+
+    def test_a_failed_page_leaves_the_stored_list_and_a_shorter_page_does_not_replace_it(self):
+        self.collect(totaltv_pages())
+        pages = totaltv_pages()
+        del pages['/tulokset/totaltv/yle/total14/3plus.html']
+        short = '/tulokset/totaltv/mtv/total14/3plus.html'
+        pages[short] = pages[short].replace('<tr><th>2.</th>', '<tr><th>x</th>')  # one row fewer
+        self.assertEqual(self.collect(pages), 1)
+        self.assertEqual(len(self.rows()), 3 * 4 * 2)
+
+    def test_a_list_stored_under_the_date_with_another_window_is_kept(self):
+        # as could be left by the once-a-day collection, which dated a list by the day of the run
+        self.collect(totaltv_pages())
+        path = self.folder / 'totaltv' / '2026-11.csv'
+        path.write_text(path.read_text(encoding='utf-8').replace('2026-11-22', '2026-11-21'), encoding='utf-8')
+        before = path.read_text(encoding='utf-8')
+        self.assertEqual(self.collect(totaltv_pages()), 3 * 4)
+        self.assertEqual(path.read_text(encoding='utf-8'), before)
 
 
 class WeeklyListTest(unittest.TestCase):

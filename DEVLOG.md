@@ -5,6 +5,106 @@ and why each decision went the way it did. Newest first.
 
 ---
 
+## 2026-12-11 — Collection: four runs a day, each window stored once
+
+Question asked: has the daily run missed days, and would anyone notice? Answer:
+one day had no run, but more lists than that were lost, and nothing reports a
+run that never starts.
+
+### What was measured
+
+GitHub lists the runs since 2026-02-22: 291 scheduled, every one green. The
+cron was 01:00 UTC. Delay between 01:00 and the actual start:
+
+| Month | Median | Longest |
+|---|---|---|
+| Feb–Jun | 0.7–0.9 h | 1.0 h |
+| Jul | 3.3 h | 4.3 h |
+| Aug | 2.2 h | 11.6 h |
+| Sep | 4.9 h | 5.7 h |
+| Oct | 5.7 h | 6.6 h |
+| Nov | 7.0 h | 9.8 h |
+| Dec (to the 10th) | 10.8 h | 21.6 h |
+
+- **2026-12-03 has no run.** The run of the 2nd started at 22:35 UTC and the
+  next at 01:54 on the 4th.
+- **A list is a window, not a day.** Each top list covers 14 (or 90) days, and
+  Finnpanel replaces it with the next window about once a day at no fixed hour:
+  seen published by 08:55 UTC one day and not yet at 09:42 on another. Once the
+  runs had drifted to those hours, a run before publication followed by one
+  after it skipped a window, and the opposite order stored one twice.
+- Since `PeriodEnd` has been stored (2026-11-24): of the 18 windows ending
+  11-22…12-09, **14 are stored**. Missing: the windows ending 11-23, 11-29,
+  12-03 and 12-05. Stored twice, identical: the window ending 11-24 (Dates
+  11-25 and 11-26) and the one ending 12-04 (12-05 and 12-06). That the four
+  were published at all is inferred from their neighbours; there is no archive
+  to check, and the Wayback Machine has no capture of these pages.
+- Before 2026-11-24 the window was not stored. 34 of the 829 collected days
+  hold the same list as the day before, the same pattern.
+- Weekly TV lists: weeks 38–49 all there (Finnpanel keeps ten weeks, so those
+  survive a late run).
+
+### What changed
+
+- **Schedule**: `17 3,9,15,21 * * *` (UTC), four runs six hours apart, so every
+  window is seen several times and one dropped or late run costs nothing. Off
+  the hour because GitHub's scheduler is busiest at :00. Runs queue
+  (`concurrency`) so a late one cannot write the same files as the next.
+- **Each window is stored once** (`store_top_lists` in `FPTV.py`). Pages are
+  merged list by list (one period, window, demo and service or group), so a run
+  that lands in the middle of publication puts each page under its own window
+  and a later run fills in the rest; ranks across the three lists are then
+  recomputed.
+- **`Date` is the day after the window ends**, the day Finnpanel publishes the
+  list, for everything collected from 2026-12-11 on.
+- **A run that finds nothing new changes no file and commits nothing.**
+  `write_csv` compares before writing; `manifest.json`'s `updated` and the
+  README's "Viimeisin päivitys" are now when the data last changed.
+
+### Decisions worth recording
+
+**`Date` = window end + 1, not the day of the run.** With several runs a day,
+two windows can be first seen on one UTC day, and the day of the run depends on
+how late GitHub was. The window end is the only stable identity. Plus one
+rather than plus two (the lag of the old 01:00 runs, which `onlineWindow` in
+`data.js` assumes for the xlsx archive) because plus two can be tomorrow, and
+the dashboard shows `Date` as the day the list was published.
+
+**History was not rewritten.** Lists up to `Date` 2026-12-10 keep the day of
+the run as their `Date`, one or two days after the window end, including the
+two stored twice. Re-dating them would collide with the archive rows at the
+seam (2026-11-23), and the dashboard plots by window end anyway. The newest
+stored list (12-10, window ending 12-09) already fits the new rule, so the two
+conventions meet without a gap.
+
+**A stored list is never replaced by less.** A window collected again replaces
+its stored copy only with at least as many rows. A list whose `Date` is already
+held by another window is refused and the run goes red: it can only happen if
+an old-style row lands after this change, and it must not overwrite data that
+cannot be fetched again.
+
+### Verified
+
+- 14 unit tests, 6 of them on storing: ranks and `Date`, the same window
+  again, the next window across a month, pages collected mid-publication,
+  failed and shorter pages, a `Date` held by another window.
+- Against finnpanel.fi on a copy of the data: the window already stored
+  produced no change in any file. With the 12-10 lists deleted from the copy,
+  the run rebuilt both month files **byte-identical** to what the old code had
+  committed.
+
+### Still open
+
+- [ ] **A run that never starts is still silent.** GitHub mails only failed
+      runs. Needs a dead man's switch: an outside service that alerts when no
+      new list has arrived for about 26 hours.
+- [ ] **A second trigger outside GitHub's scheduler** calling
+      `workflow_dispatch`, for the day the schedule stops altogether.
+- [ ] After a week, check from `PeriodEnd` that no window is missing since
+      12-10.
+
+---
+
 ## 2026-12-08 — UI round: the dashboard redesigned, title page answers first
 
 Dashboard only. The title page had grown one comparison at a time and read as a

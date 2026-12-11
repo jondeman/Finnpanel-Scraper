@@ -10,4 +10,6 @@ Dashboard: https://jondeman.github.io/Finnpanel-Scraper/
 - data/tv/2026.csv: viikoittaiset tv-lähetykset (top 100, top 50, kanavien top 20), viikosta 38/2026
 - archive/xlsx/: vanhat päivittäiset .xlsx-tiedostot 2024-08-30 – 2026-11-24 (sama data on data/online/-kansiossa)
 
+Keruu ajetaan neljä kertaa vuorokaudessa, ja jokainen lista (yksi 14 tai 90 päivän ajanjakso) tallennetaan kerran. Listan päivä (Date) on ajanjakson päättymistä seuraava päivä; 10.12.2026 asti se oli keruupäivä.
+
 Muutokset ja päätökset: [DEVLOG.md](DEVLOG.md)

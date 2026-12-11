@@ -1,12 +1,22 @@
 name: Update Finnpanel Data
 
+# Finnpanel replaces each top list with the next window about once a day, at no fixed hour, and
+# GitHub starts scheduled runs late (by 10 hours and more in December 2026) or not at all. One run
+# a day therefore missed windows. Four runs six hours apart see every window several times;
+# FPTV.py stores each window once, and a run that finds nothing new commits nothing.
+# The minute is off the hour because GitHub's scheduler is busiest at :00.
 on:
   schedule:
-    - cron: '0 1 * * *'  # Suoritetaan joka päivä klo 01:00 UTC
+    - cron: '17 3,9,15,21 * * *'  # UTC
   workflow_dispatch:  # Mahdollistaa manuaalisen käynnistyksen
 
 permissions:
   contents: write
+
+# A late run must not write the same files as the next one: they queue
+concurrency:
+  group: finnpanel-data
+  cancel-in-progress: false
 
 jobs:
   update-data:
@@ -31,10 +41,16 @@ jobs:
       run: python FPTV.py
 
     # Runs even when collection failed, so partial data is kept (Total TV has no archive at
-    # Finnpanel: a missed day is lost for good). The run still goes red.
+    # Finnpanel: a missed list is lost for good). The run still goes red.
     - name: Update README and commit the data
       if: ${{ !cancelled() }}
       run: |
+        git add data/
+        if git diff --cached --quiet; then
+          echo "No new data"
+          exit 0
+        fi
+
         echo "# Finnpanel Data" > README.md
         echo "" >> README.md
         echo "Viimeisin päivitys: $(date -u)" >> README.md
@@ -47,11 +63,13 @@ jobs:
         echo "- data/tv/$(date -u +%Y).csv: viikoittaiset tv-lähetykset (top 100, top 50, kanavien top 20), viikosta 38/2026" >> README.md
         echo "- archive/xlsx/: vanhat päivittäiset .xlsx-tiedostot 2024-08-30 – 2026-11-24 (sama data on data/online/-kansiossa)" >> README.md
         echo "" >> README.md
+        echo "Keruu ajetaan neljä kertaa vuorokaudessa, ja jokainen lista (yksi 14 tai 90 päivän ajanjakso) tallennetaan kerran. Listan päivä (Date) on ajanjakson päättymistä seuraava päivä; 10.12.2026 asti se oli keruupäivä." >> README.md
+        echo "" >> README.md
         echo "Muutokset ja päätökset: [DEVLOG.md](DEVLOG.md)" >> README.md
 
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action"
-        git add README.md data/
-        git commit -m "Update data $(date -u +%Y-%m-%d)" || echo "No changes to commit"
+        git add README.md
+        git commit -m "Update data $(date -u +%Y-%m-%d)"
         git pull --rebase
         git push origin

@@ -1,17 +1,23 @@
 """Finnpanel collector: online, Total TV and linear TV top lists, written as CSV under data/.
 
-Runs daily from the workflow, which commits what it writes; nothing here talks to the GitHub API,
-so it also runs locally without credentials.
+Runs four times a day from the workflow, which commits what it writes; nothing here talks to the
+GitHub API, so it also runs locally without credentials. A run that finds nothing new changes no file.
 
   data/online/<YYYY-MM>.csv   Online top lists (Yle Areena, MTV Katsomo, Ruutu), 14 and 90 days,
                               every demo. Collected since 2024-09-02; until 2026-11-24 they were kept
                               as one .xlsx per period per day, now in archive/xlsx/ and converted here.
   data/totaltv/<YYYY-MM>.csv  Total TV (TV + online) 14-day top lists, every demo, from 2026-11-24.
-                              Finnpanel keeps no archive of these, so a missed day is lost for good.
+                              Finnpanel keeps no archive of these, so a missed list is lost for good.
   data/tv/<YYYY>.csv          Linear TV broadcasts from the weekly lists: the top 100, the top 50 with
                               each programme's best airing, and every channel's top 20. Finnpanel keeps
                               the last 10 weeks; a week gains its 7-day figure once it is a week old.
   data/manifest.json          Which files exist and what they cover, for the dashboard.
+
+A top list is one rolling window (14 or 90 days), and Finnpanel replaces it with the next window
+about once a day, at no fixed hour. Each window is stored once, whenever and however often it is
+seen: its Date is the day after the window ends, the day Finnpanel publishes it. Until 2026-12-10
+the script ran once a day and Date was the day of the run, one or two days after the window ended;
+windows that came and went between two runs are missing, and a few were stored twice.
 
 Every part runs even when another fails. What was collected is written, and the script exits
 non-zero if anything failed, so the workflow commits the data and still goes red.
@@ -20,6 +26,7 @@ Usage: python FPTV.py [--skip-online] [--skip-totaltv] [--skip-tv]
 """
 import argparse
 import csv
+import io
 import json
 import logging
 import re
@@ -90,6 +97,8 @@ TV_COLUMNS = ['Year', 'Week', 'Date', 'Weekday', 'Time', 'Channel', 'Group', 'Pr
               'ViewersSameDay', 'Viewers7d', 'ChannelRank', 'Top100Rank', 'Top50Rank', 'Fetched']
 COLUMNS = {'online': ONLINE_COLUMNS, 'totaltv': TOTALTV_COLUMNS}
 
+written = []  # data files this run changed
+
 
 class NotAvailable(Exception):
     """Finnpanel answered, but the report does not exist (it serves those as 200 pages)."""
@@ -141,12 +150,22 @@ def read_csv(path):
 
 
 def write_csv(path, columns, rows):
+    """Writes the file unless it already holds exactly these rows. Returns whether it wrote."""
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=columns, lineterminator='\n')
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({column: row.get(column, '') for column in columns})
+    text = buffer.getvalue()
+    if path.exists():
+        with path.open(newline='', encoding='utf-8') as handle:
+            if handle.read() == text:
+                return False
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('w', newline='', encoding='utf-8') as handle:
-        writer = csv.DictWriter(handle, fieldnames=columns, lineterminator='\n')
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({column: row.get(column, '') for column in columns})
+        handle.write(text)
+    written.append(path)
+    return True
 
 
 def data_files(folder):
@@ -215,38 +234,87 @@ def parse_top_list(html, kind, period, list_key, demo_key):
     return rows
 
 
-def collect_top_lists(fetcher, today, kind):
-    """Every list of one kind for today, into that month's file. Returns the number of failed pages.
-    A rerun on the same day replaces the day's rows for each period it collected again."""
+def list_date(period_end):
+    """The Date of a list: the day after its window ends, which is when Finnpanel publishes it."""
+    return (date.fromisoformat(period_end) + timedelta(days=1)).isoformat()
+
+
+def store_top_lists(kind, lists):
+    """Merges collected lists into the month files. A list is one page: one period, window, demo
+    and service or group. A window seen again replaces its stored copy, which changes nothing
+    unless an earlier run got only some of its pages or Finnpanel has corrected a figure. Stored
+    rows are never replaced by fewer rows or by another window. Returns the number of lists it
+    refused because another window is stored under their Date."""
     spec = LIST_KINDS[kind]
-    collected, failures = [], 0
+    name, own_rank = spec['name_column'], spec['rank_column']
+    order = list(spec['names'].values())
+
+    def key(row):
+        return row['Date'], row.get('Period') or '14D', row['Demo'], row[name]
+
+    by_file = {}
+    for rows in lists:
+        by_file.setdefault(DATA / spec['folder'] / f"{rows[0]['Date'][:7]}.csv", []).append(rows)
+    refused, changed = 0, False
+    for path, file_lists in sorted(by_file.items()):
+        stored = {}
+        for row in read_csv(path):
+            stored.setdefault(key(row), []).append(row)
+        touched, new_dates = set(), set()
+        for rows in file_lists:
+            list_key = key(rows[0])
+            old = stored.get(list_key)
+            if old and old[0].get('PeriodEnd') != rows[0]['PeriodEnd']:
+                refused += 1
+                logging.error(f'{kind} {list_key}: stored with the window ending {old[0].get("PeriodEnd")!r}, '
+                              f'not {rows[0]["PeriodEnd"]}; kept the stored list')
+                continue
+            if old and len(old) > len(rows):
+                logging.warning(f'{kind} {list_key}: {len(rows)} rows now, {len(old)} stored; kept the stored list')
+                continue
+            if not old:
+                new_dates.add(list_key[:2])
+            stored[list_key] = rows
+            touched.add(list_key[:3])
+        # Rank across the three lists within the demo, as the daily lists have always been ranked
+        for group in touched:
+            group_rows = [row for list_key, rows in stored.items() if list_key[:3] == group for row in rows]
+            group_rows.sort(key=lambda row: (-int(row['Viewers']), int(row[own_rank] or 0), order.index(row[name])))
+            for rank, row in enumerate(group_rows, start=1):
+                row['Rank'] = rank
+        for list_day, period in sorted(new_dates):
+            logging.info(f'{kind} {period}: new list {list_day} (window ending the day before)')
+        if write_csv(path, COLUMNS[kind], sort_list_rows([row for rows in stored.values() for row in rows])):
+            changed = True
+            logging.info(f'{kind}: wrote {path.relative_to(DATA.parent)}')
+    if not changed:
+        logging.info(f'{kind}: nothing new')
+    return refused
+
+
+def collect_top_lists(fetcher, kind):
+    """Every list of one kind as Finnpanel shows it now, into the month files. Returns the number
+    of failed pages. Collecting the same window again, on the same day or a later one, adds nothing."""
+    spec = LIST_KINDS[kind]
+    lists, failures = [], 0
     for period, (page, _) in spec['periods'].items():
         for demo_key in DEMOS:
-            demo_rows = []
             for list_key in spec['names']:
                 path = f'/tulokset/totaltv/{list_key}/{page}/{demo_key}.html'
                 try:
                     rows = parse_top_list(fetcher.get(path), kind, period, list_key, demo_key)
-                    demo_rows.extend(rows)
+                    for row in rows:
+                        row.update(Date=list_date(row['PeriodEnd']), Period=period)
+                    lists.append(rows)
                 except Exception as error:
                     failures += 1
                     logging.error(f'{kind} {path} failed: {error}')
-            # Rank across the three lists within the demo, as the daily lists have always been ranked
-            demo_rows.sort(key=lambda row: (-row['Viewers'], row[spec['rank_column']]))
-            for rank, row in enumerate(demo_rows, start=1):
-                row.update(Date=today.isoformat(), Period=period, Rank=rank)
-            collected.extend(demo_rows)
-            logging.info(f'{kind} {period} {DEMOS[demo_key]}: {len(demo_rows)} rows')
-
-    if not collected:
+    if not lists:
         logging.error(f'{kind}: nothing collected')
         return failures or 1
-    path = DATA / spec['folder'] / f'{today:%Y-%m}.csv'
-    replaced = {(row['Date'], row['Period']) for row in collected}
-    kept = [row for row in read_csv(path) if (row['Date'], row.get('Period', '14D')) not in replaced]
-    write_csv(path, COLUMNS[kind], sort_list_rows(kept + collected))
-    logging.info(f'{kind}: {len(collected)} rows for {today} written to {path.relative_to(DATA.parent)}')
-    return failures
+    windows = sorted({(rows[0]['Period'], rows[0]['PeriodEnd']) for rows in lists})
+    logging.info(f'{kind}: {len(lists)} lists collected, windows ending {windows}')
+    return failures + store_top_lists(kind, lists)
 
 
 # ---------------------------------------------------------------- linear TV broadcasts, weekly
@@ -384,6 +452,7 @@ def collect_tv(fetcher, today):
 # ---------------------------------------------------------------- manifest
 
 def write_manifest():
+    """'updated' is when the data last changed, so a run that found nothing new leaves the file alone."""
     manifest = {'updated': datetime.now().isoformat(timespec='seconds')}
     for folder in ('online', 'totaltv', 'tv'):
         files = data_files(folder)
@@ -396,7 +465,12 @@ def write_manifest():
         }
         if folder == 'tv':
             manifest[folder]['weeks'] = sorted({f"{row['Year']}-W{int(row['Week']):02d}" for row in rows})
-    (DATA / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    path = DATA / 'manifest.json'
+    if path.exists() and not written:
+        previous = json.loads(path.read_text(encoding='utf-8'))
+        if dict(previous, updated=None) == dict(manifest, updated=None):
+            return
+    path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 
 
 def main():
@@ -410,8 +484,8 @@ def main():
     fetcher = Fetcher()
     failed = []
     steps = [
-        ('Online lists', args.skip_online, lambda: collect_top_lists(fetcher, today, 'online')),
-        ('Total TV lists', args.skip_totaltv, lambda: collect_top_lists(fetcher, today, 'totaltv')),
+        ('Online lists', args.skip_online, lambda: collect_top_lists(fetcher, 'online')),
+        ('Total TV lists', args.skip_totaltv, lambda: collect_top_lists(fetcher, 'totaltv')),
         ('Weekly TV lists', args.skip_tv, lambda: collect_tv(fetcher, today)),
     ]
     for name, skip, step in steps:
@@ -427,7 +501,7 @@ def main():
     if failed:
         logging.error(f'Finished with failures in: {", ".join(failed)}')
         sys.exit(1)
-    logging.info('Finished')
+    logging.info(f'Finished: {len(written)} data files changed' if written else 'Finished: nothing new')
 
 
 if __name__ == '__main__':
